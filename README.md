@@ -1,130 +1,158 @@
-# serverless-vending-validation
+# Serverless Vending Machine Validation
 
-Ecossistema serverless na Google Cloud Platform para validação de máquinas de venda automática
-(vending machines) que operam **offline**, tendo o **Crane National 168** como caso de estudo.
+[English](README.md) | [Português (Brasil)](README.pt-BR.md)
 
-Trabalho de Conclusão de Curso 2 — Engenharia de Computação, UTFPR Câmpus Apucarana.
-Autor: Thiago Cristovão de Souza. Orientador: Prof. Me. Muriel de Souza Godoi.
+A cloud-native, event-driven system for field validation of offline vending machines, designed to keep operations running when the central system is unavailable. Developed as a Bachelor's thesis in Computer Engineering at UTFPR, using the Crane National 168 as a case study.
 
-## O problema
+**Go · Flutter · Google Cloud Platform · Terraform · Firestore · Pub/Sub**
 
-Máquinas como a Crane National 168 não têm conectividade. A validação em campo depende do
-aplicativo do operador e de um sistema central que, quando fica indisponível, paralisa a operação.
-Este projeto desacopla a validação em um serviço serverless independente e envia os registros ao
-sistema central de forma assíncrona, para que a operação em campo continue mesmo com o sistema
-central fora do ar.
+## Key results
 
-## Arquitetura
+| Experiment | Observed result |
+| --- | --- |
+| Simulated central system outage | All 12 events consumed after recovery, in per-machine order, without duplicates |
+| 100 simulated concurrent operators | **452 ms** p95 latency at the API Gateway; 467 ms p95 at the client |
+| Load test throughput (configuration C) | 120.6 requests/s with up to two function instances in steady state |
+| First request after inactivity | Median client latency reduced from approximately **6.0 s to 1.21 s** through scheduled gateway warm-up |
+
+These results were obtained in the development environment with a simulated central system; they are not production service-level guarantees. See the [resilience report](docs/avaliacao/resiliencia.md) and [scalability report](docs/avaliacao/escalabilidade.md) for methods, evidence, and limitations.
+
+## Problem statement
+
+Machines without network connectivity rely on an operator's mobile application and a central system for field validation. Direct dependence on the central system can halt field operations during outages.
+
+This project separates the validation service from central-system availability, persists validation records independently, and delivers events asynchronously. The vending machine itself operates offline; the mobile application still requires connectivity to the validation service for remote operations.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  OP([Operador de campo]) --> APP[Aplicativo Flutter<br/>Android]
-  APP -->|e-mail e senha| FA[Firebase<br/>Authentication]
+  OP([Field operator]) --> APP[Flutter Android app]
+  APP -->|Email and password| FA[Firebase Authentication]
   FA -->|JWT| APP
-  APP -->|HTTPS + JWT| GW[API Gateway<br/>valida o JWT]
-  GW -->|invoca com identidade própria| FN[Cloud Run function<br/>svv-validacao · Go]
+  APP -->|HTTPS + JWT| GW[API Gateway]
+  GW -->|Service identity| FN[Cloud Run function / Go]
   FN <--> FS[(Firestore)]
-  FN -->|publica eventos| PS[[Pub/Sub<br/>svv-validacoes]]
-  PS --> SC[Sistema central<br/>simulado]
-  PS -. falhas sucessivas .-> DLQ[[DLQ]]
-  FN --> OBS[Cloud Logging<br/>Cloud Monitoring]
+  FN --> PS[[Pub/Sub]]
+  PS --> SC[Simulated central system]
+  PS -. Repeated failures .-> DLQ[[Dead-letter queue]]
+  SCH[Cloud Scheduler] -->|Reconciliation| FN
+  SCH -->|Health request| GW
+  FN --> OBS[Cloud Logging and Monitoring]
 ```
 
-Toda a infraestrutura é descrita em Terraform e provisionada em `us-east1`. A arquitetura completa,
-com fluxos de exceção, está em [docs/arquitetura.md](docs/arquitetura.md).
+See the [complete architecture](docs/arquitetura.md), including security boundaries, error flows, component responsibilities, and deployment design.
 
-## Estado do projeto
+## Technology stack
 
-Sprints concluídas: **0** (fundação), **1** e **2** (requisitos, contrato e arquitetura),
-**3** (infraestrutura base em Terraform), **4** (domínio do serviço em Go) e **5** (serviço
-implantado atrás do API Gateway, com Firestore, Pub/Sub e reconciliação, verificado de ponta a
-ponta em `svv-dev`). **6** (aplicativo: autenticação e leitura do QR com validação local, verificado em dispositivo
-físico), **7** (aplicativo integrado ao serviço: contrassenha, leituras, conclusão e cenários de
-erro, verificado em dispositivo físico contra `svv-dev`) e **8** (sistema central simulado e suíte
-de ponta a ponta executada contra `svv-dev`: fluxo principal, duplicatas e DLQ) e **9** (avaliação
-de resiliência e independência: cenários de falha do lado do serviço e do dispositivo executados,
-com evidências em [docs/avaliacao/resiliencia.md](docs/avaliacao/resiliencia.md)) e **10**
-(escalabilidade e consolidação: cargas com 10, 50 e 100 operadores em duas configurações da
-função, cold start após inatividade e análise comparativa, com evidências em
-[docs/avaliacao/escalabilidade.md](docs/avaliacao/escalabilidade.md) e
-[docs/avaliacao/analise-comparativa.md](docs/avaliacao/analise-comparativa.md)). Após a
-Sprint 10, o [ADR-0017](docs/adr/0017-aquecimento-do-gateway-por-trafego-periodico.md) aplicou o aquecimento do gateway por tráfego
-periódico, que levou a primeira requisição após inatividade de 6 s para 1,2 s de mediana. O
-planejamento completo está em
-[docs/planejamento-sprints.md](docs/planejamento-sprints.md); as decisões tomadas, em
-[docs/adr](docs/adr).
+| Layer | Technology |
+| --- | --- |
+| Mobile | Flutter, Dart, Android |
+| Backend | Go, Clean Architecture, Cloud Run functions |
+| API | REST, OpenAPI 3.0, Google Cloud API Gateway |
+| Authentication and security | Firebase Authentication, JWT, Ed25519-signed QR payloads, Secret Manager |
+| Persistence and messaging | Firestore, Pub/Sub, dead-letter queues |
+| Scheduled operations | Cloud Scheduler |
+| Infrastructure | Terraform, GCP |
+| Observability | Cloud Logging, Cloud Monitoring |
+| Engineering workflow | GitHub Actions, Make, Docker (optional tooling and emulators) |
 
-## Estrutura do repositório
+## Engineering decisions
 
-```
-api/                       contrato OpenAPI 3.0 (canônico) e exemplos de payload
-servico/                   serviço de validação em Go (Cloud Run function) — Sprint 4
-aplicativo/                aplicativo Flutter do operador — Sprint 6
-sistema-central-simulado/  consumidor Pub/Sub que simula o sistema central e suíte e2e — Sprint 8
-ferramentas/               scripts de apoio (emuladores, injeção de falhas — Sprint 9, carga — Sprint 10)
+- **Decoupling:** independent persistence and asynchronous delivery allow field validation to continue during central-system outages.
+- **Reliability:** idempotent requests, duplicate detection at the consumer, retries, dead-letter handling, and scheduled reconciliation address common distributed-system failure modes.
+- **Security:** signed QR payloads, authenticated API requests, service identities, and managed secrets establish separate trust boundaries.
+- **Scalability:** experiments compare function concurrency, CPU allocation, and instance limits rather than assuming serverless scaling is sufficient by default.
+- **Cold-start mitigation:** scheduled lightweight requests reduce gateway initialization overhead, as documented in [ADR-0017](docs/adr/0017-aquecimento-do-gateway-por-trafego-periodico.md).
+
+All architecture decisions are available in the [ADR directory](docs/adr).
+
+## Testing and performance evaluation
+
+The project includes automated tests and end-to-end scenarios, device-side and service-side fault injection, and load tests with 10, 50, and 100 virtual operators. The mobile workflow was also exercised on a physical Android device.
+
+| Load configuration | Gateway p95 at 100 operators | Throughput | Instances |
+| --- | --- | --- | --- |
+| A — concurrency 1, 1/6 vCPU | 1,834 ms | 78.3 req/s (saturated) | 10 |
+| C — concurrency 80, 1 vCPU | 452 ms | 120.6 req/s | 2 in steady state |
+
+The comparison illustrates how instance limits and request concurrency affect queuing latency. The warm-up experiment reduced median first-request latency, but the maximum remained approximately 2.19 s. These observations are specific to the tested environment and workload.
+
+- [Resilience and independence evaluation](docs/avaliacao/resiliencia.md)
+- [Scalability and cold-start evaluation](docs/avaliacao/escalabilidade.md)
+- [Comparative analysis](docs/avaliacao/analise-comparativa.md)
+
+## Repository structure
+
+```text
+api/                       OpenAPI contract and payload examples
+servico/                   Go validation service
+aplicativo/                Flutter mobile application
+sistema-central-simulado/  Simulated central system and E2E suite
+ferramentas/               Emulator, fault injection and load-test tools
 infra/
-  bootstrap/               APIs, bucket de estado e orçamento (roda uma vez)
-  modulos/                 módulos Terraform por serviço gerenciado
-  ambientes/dev/           composição do ambiente de desenvolvimento
+  bootstrap/               Cloud project bootstrap
+  modulos/                 Reusable Terraform modules
+  ambientes/dev/           Development environment composition
 docs/
-  requisitos.md            requisitos funcionais e não funcionais — Sprint 1
-  payload-qr.md            esquema do QR code fixado na máquina — Sprint 1
-  modelo-dados.md          coleções do Firestore e esquema dos eventos — Sprint 1
-  arquitetura.md           componentes, fluxos, exceções, segurança — Sprint 2
-  diagramas/               fontes Mermaid dos diagramas
-  avaliacao/               relatórios de resiliência (Sprint 9), escalabilidade e análise comparativa (Sprint 10), com evidências
-  adr/                     registros de decisão de arquitetura
-  operacao/                configuração do ambiente e convenções
-  referencias/             proposta do TCC 1 (PDF)
+  requisitos.md            Functional and non-functional requirements
+  payload-qr.md            Signed QR payload specification
+  modelo-dados.md          Data and event models
+  arquitetura.md           Architecture and exception flows
+  diagramas/               Mermaid diagram sources
+  avaliacao/               Experimental reports and evidence
+  adr/                     Architecture decision records
+  operacao/                Environment setup and conventions
+  referencias/             Academic references
 ```
 
-## Pré-requisitos
+## Getting started
 
-- Linux ou macOS com `git`, `curl`, `make` e, opcionalmente, Docker (usado como alternativa para
-  `terraform` e `redocly` quando não estão instalados).
-- [mise](https://mise.jdx.dev) para Go e Terraform, [FVM](https://fvm.app) para Flutter e o
-  [gcloud CLI](https://cloud.google.com/sdk/docs/install). Versões fixadas em `.mise.toml` e
-  `aplicativo/.fvmrc`.
-- Uma conta Google com faturamento habilitado na GCP.
-- Um dispositivo Android físico com depuração USB (a leitura de QR não é verificável em emulador).
+### Prerequisites
 
-## Começando
+- Linux or macOS with Git, curl and Make; Docker is optional for alternative tooling.
+- [mise](https://mise.jdx.dev), [FVM](https://fvm.app), and the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install). Toolchain versions are pinned in `.mise.toml` and `aplicativo/.fvmrc`.
+- A Google Cloud account with billing enabled for cloud deployment.
+- A physical Android device with USB debugging for camera-based QR validation.
 
 ```bash
-git clone git@github.com:ThiagoCristovao/serverless-vending-validation.git
+git clone https://github.com/ThiagoCristovao/serverless-vending-validation.git
 cd serverless-vending-validation
-make configurar          # mise install + fvm install
+make configurar
 gcloud auth login
 gcloud auth application-default login
 ```
 
-Em seguida, siga [docs/operacao/configuracao-ambiente.md](docs/operacao/configuracao-ambiente.md)
-para criar o projeto GCP, vincular o faturamento e aplicar o bootstrap. Ao final,
-`make verificar` deve passar e `make infra-dev-init` deve inicializar o ambiente contra o backend
-remoto.
+Follow the [environment setup guide](docs/operacao/configuracao-ambiente.md) to configure the GCP project, billing, bootstrap resources, and Terraform backend. Review costs and resource plans before applying infrastructure changes.
 
-## Comandos
+### Common commands
 
-| Comando | O que faz |
-|---|---|
-| `make ajuda` | Lista todos os alvos |
-| `make configurar` | Instala o toolchain fixado |
-| `make verificar` | Terraform, OpenAPI, Go (serviço e sistema central) e Flutter (o mesmo que a CI) |
-| `make infra-bootstrap-apply` | Aplica o bootstrap (APIs, bucket de estado, orçamento) |
-| `make infra-dev-init` / `plan` / `apply` | Opera o ambiente de desenvolvimento |
-| `make api-lint` | Valida `api/openapi.yaml` |
-| `make central-executar` | Roda o sistema central simulado contra o ambiente dev (API em `:8090`) |
-| `make e2e` | Suíte de ponta a ponta contra o ambiente dev (Sprint 8) |
-| `make experimento CENARIO=…` | Cenário de injeção de falhas com relatório de evidências (Sprint 9) |
-| `make carga OPERADORES=… CONFIGURACAO=…` | Teste de carga com operadores virtuais e relatório de evidências (Sprint 10) |
-| `make carga-frio CONFIGURACAO=…` | Medição de cold start após inatividade (Sprint 10) |
+| Command | Purpose |
+| --- | --- |
+| `make ajuda` | List available targets |
+| `make configurar` | Install the pinned toolchain |
+| `make verificar` | Run Terraform, OpenAPI, Go and Flutter checks used by CI |
+| `make infra-bootstrap-apply` | Apply cloud bootstrap resources |
+| `make infra-dev-init` | Initialize the development environment |
+| `make api-lint` | Validate the API contract |
+| `make central-executar` | Run the simulated central system against dev |
+| `make e2e` | Run end-to-end tests against dev |
+| `make experimento CENARIO=…` | Run a fault-injection scenario |
+| `make carga OPERADORES=… CONFIGURACAO=…` | Run a load experiment |
+| `make carga-frio CONFIGURACAO=…` | Measure cold-start latency |
 
-## Convenções
+The detailed setup and experiment reports remain in Portuguese. The original development conventions and sprint history are preserved in [README.pt-BR.md](README.pt-BR.md), the [sprint plan](docs/planejamento-sprints.md), and the [conventions guide](docs/operacao/convencoes.md).
 
-Código, commits e documentação em português; identificadores sem acentos; Conventional Commits;
-branches `sprint-N/descricao`. Detalhes em
-[docs/operacao/convencoes.md](docs/operacao/convencoes.md).
+## Academic context
 
-## Licença
+**Thesis:** Mobile Application with Serverless Architecture for Vending Machine Validation  
+**Author:** Thiago Cristovão de Souza  
+**Advisor:** Prof. Muriel de Souza Godoi  
+**Institution:** Federal University of Technology – Paraná (UTFPR), Apucarana campus  
+**Program:** Computer Engineering
+
+The implementation and experimental evaluation were completed in the academic development environment. The central system is simulated.
+
+## License
 
 [GPL-3.0](LICENSE).
