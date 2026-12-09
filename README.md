@@ -17,6 +17,33 @@ A cloud-native, event-driven system for field validation of offline vending mach
 
 These results were obtained in the development environment with a simulated central system; they are not production service-level guarantees. See the [resilience report](docs/avaliacao/resiliencia.md) and [scalability report](docs/avaliacao/escalabilidade.md) for methods, evidence, and limitations.
 
+## Mobile application
+
+Original screenshots from the thesis (Figures 6 and 7), captured on a Motorola Edge 50 Pro on November 3, 2026. The application interface is in Brazilian Portuguese.
+
+### Main validation workflow
+
+| Operator login | QR sticker recognized | Validation and readings | Visit completed |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/assets/app/01-login.png" width="175" alt="Operator login screen"> | <img src="docs/assets/app/02-qr-recognized.png" width="175" alt="Recognized vending machine QR sticker"> | <img src="docs/assets/app/03-validation-result.png" width="175" alt="Validation result and readings form"> | <img src="docs/assets/app/04-visit-completed.png" width="175" alt="Visit completed confirmation"> |
+
+### Error handling and recovery
+
+<details>
+<summary>View six exception states</summary>
+
+| Invalid QR code | Expired sticker | No connection |
+| :---: | :---: | :---: |
+| <img src="docs/assets/app/05-invalid-qr.png" width="175" alt="Unrecognized QR code"> | <img src="docs/assets/app/06-expired-sticker.png" width="175" alt="Expired QR sticker"> | <img src="docs/assets/app/07-no-connection.png" width="175" alt="Connection unavailable with retry option"> |
+
+| Authentication unavailable | Validation in progress (HTTP 409) | Validation expired |
+| :---: | :---: | :---: |
+| <img src="docs/assets/app/08-authentication-unavailable.png" width="175" alt="Authentication unavailable"> | <img src="docs/assets/app/09-validation-in-progress.png" width="175" alt="Existing validation with resume option"> | <img src="docs/assets/app/10-validation-expired.png" width="175" alt="Validation expired with option to scan another code"> |
+
+</details>
+
+The screens demonstrate the implemented field workflow and how the application presents actionable feedback when validation, authentication, or connectivity problems occur.
+
 ## Problem statement
 
 Machines without network connectivity rely on an operator's mobile application and a central system for field validation. Direct dependence on the central system can halt field operations during outages.
